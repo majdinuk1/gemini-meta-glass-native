@@ -3,7 +3,6 @@ import 'package:flutter/services.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:webview_flutter/webview_flutter.dart';
 import 'package:webview_flutter_android/webview_flutter_android.dart';
-import 'package:webview_flutter_platform_interface/webview_flutter_platform_interface.dart';
 import 'package:permission_handler/permission_handler.dart';
 import 'package:wakelock_plus/wakelock_plus.dart';
 
@@ -64,6 +63,7 @@ class _SplashScreenState extends State<SplashScreen> {
       Permission.location,
       Permission.photos,
       Permission.storage,
+      Permission.manageExternalStorage,
     ].request();
 
     final prefs = await SharedPreferences.getInstance();
@@ -226,6 +226,7 @@ class GeminiWebView extends StatefulWidget {
 class _GeminiWebViewState extends State<GeminiWebView> {
   late final WebViewController _controller;
   bool _isLoading = true;
+  bool _canGoBack = false;
 
   @override
   void initState() {
@@ -237,7 +238,13 @@ class _GeminiWebViewState extends State<GeminiWebView> {
       ..setNavigationDelegate(
         NavigationDelegate(
           onPageStarted: (String url) => setState(() => _isLoading = true),
-          onPageFinished: (String url) => setState(() => _isLoading = false),
+          onPageFinished: (String url) async {
+            final canGoBack = await _controller.canGoBack();
+            setState(() {
+              _isLoading = false;
+              _canGoBack = canGoBack;
+            });
+          },
           onNavigationRequest: (NavigationRequest request) => NavigationDecision.navigate,
         ),
       );
@@ -267,36 +274,55 @@ class _GeminiWebViewState extends State<GeminiWebView> {
 
   @override
   Widget build(BuildContext context) {
-    return Scaffold(
-      body: SafeArea(
-        child: Stack(
-          children: [
-            WebViewWidget(controller: _controller),
-            if (_isLoading)
-              const Center(child: CircularProgressIndicator()),
-            // Floating Overlay Controls - Top Middle
-            Positioned(
-              top: 10,
-              left: 0,
-              right: 0,
-              child: Center(
-                child: Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    _circleButton(
-                      icon: Icons.refresh,
-                      onPressed: () => _controller.reload(),
-                    ),
-                    const SizedBox(width: 12),
-                    _circleButton(
-                      icon: Icons.logout_rounded,
-                      onPressed: _logout,
-                    ),
-                  ],
+    return PopScope(
+      canPop: !_canGoBack,
+      onPopInvokedWithResult: (didPop, result) async {
+        if (didPop) return;
+        if (_canGoBack) {
+          await _controller.goBack();
+        }
+      },
+      child: Scaffold(
+        body: SafeArea(
+          child: Stack(
+            children: [
+              WebViewWidget(controller: _controller),
+              if (_isLoading)
+                const Center(child: CircularProgressIndicator()),
+              // Floating Overlay Controls - Top Middle
+              Positioned(
+                top: 10,
+                left: 0,
+                right: 0,
+                child: Center(
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      if (_canGoBack)
+                        _circleButton(
+                          icon: Icons.arrow_back,
+                          onPressed: () async {
+                            if (await _controller.canGoBack()) {
+                              _controller.goBack();
+                            }
+                          },
+                        ),
+                      if (_canGoBack) const SizedBox(width: 12),
+                      _circleButton(
+                        icon: Icons.refresh,
+                        onPressed: () => _controller.reload(),
+                      ),
+                      const SizedBox(width: 12),
+                      _circleButton(
+                        icon: Icons.logout_rounded,
+                        onPressed: _logout,
+                      ),
+                    ],
+                  ),
                 ),
               ),
-            ),
-          ],
+            ],
+          ),
         ),
       ),
     );
