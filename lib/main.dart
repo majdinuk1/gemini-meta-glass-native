@@ -7,7 +7,9 @@ import 'package:permission_handler/permission_handler.dart';
 import 'package:wakelock_plus/wakelock_plus.dart';
 import 'package:url_launcher/url_launcher.dart';
 import 'package:file_picker/file_picker.dart';
+import 'package:image_picker/image_picker.dart';
 import 'dart:io';
+import 'dart:ui';
 
 void main() {
   WidgetsFlutterBinding.ensureInitialized();
@@ -269,20 +271,28 @@ class _GeminiWebViewState extends State<GeminiWebView> {
         ),
       );
 
-    // Platform specific configurations
     if (_controller.platform is AndroidWebViewController) {
       AndroidWebViewController.enableDebugging(true);
       final androidController = _controller.platform as AndroidWebViewController;
       
+      // Enable all possible file access settings
       androidController.setGeolocationPermissionsPromptCallbacks(
         onShowPrompt: (request) async {
           return const GeolocationPermissionsResponse(allow: true, retain: true);
         },
       );
 
-      // Fix for file attachments
+      // Robust fix for file attachments with fallback
       androidController.setOnShowFileSelector((params) async {
         try {
+          // 1. Try Image Picker first for photos/videos if applicable
+          final ImagePicker _picker = ImagePicker();
+          if (params.acceptTypes.any((type) => type.contains('image'))) {
+             final XFile? image = await _picker.pickImage(source: ImageSource.gallery);
+             if (image != null) return [Uri.file(image.path).toString()];
+          }
+
+          // 2. Fallback to File Picker for all types
           final result = await FilePicker.platform.pickFiles(
             allowMultiple: params.mode == FileSelectorMode.openMultiple,
             type: FileType.any,
@@ -295,7 +305,13 @@ class _GeminiWebViewState extends State<GeminiWebView> {
               .map((file) => Uri.file(file.path!).toString())
               .toList();
         } catch (e) {
-          debugPrint('File picker error: $e');
+          debugPrint('File selection error: $e');
+          // Show a dialog to the user so they know something went wrong
+          if (context.mounted) {
+            ScaffoldMessenger.of(context).showSnackBar(
+              SnackBar(content: Text('File selection failed: $e')),
+            );
+          }
           return [];
         }
       });
@@ -371,7 +387,7 @@ class _GeminiWebViewState extends State<GeminiWebView> {
                         ),
                         if (hasHinge) ...[
                           const SizedBox(width: 12),
-                          const Icon(Icons.StayCurrentPortrait, color: Colors.blueAccent, size: 16),
+                          const Icon(Icons.stay_current_portrait, color: Colors.blueAccent, size: 16),
                         ],
                       ],
                     ),
