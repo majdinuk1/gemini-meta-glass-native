@@ -5,6 +5,9 @@ import 'package:webview_flutter/webview_flutter.dart';
 import 'package:webview_flutter_android/webview_flutter_android.dart';
 import 'package:permission_handler/permission_handler.dart';
 import 'package:wakelock_plus/wakelock_plus.dart';
+import 'package:url_launcher/url_launcher.dart';
+import 'package:file_picker/file_picker.dart';
+import 'dart:io';
 
 void main() {
   WidgetsFlutterBinding.ensureInitialized();
@@ -64,6 +67,8 @@ class _SplashScreenState extends State<SplashScreen> {
       Permission.photos,
       Permission.storage,
       Permission.manageExternalStorage,
+      Permission.mediaLibrary,
+      Permission.accessMediaLocation,
     ].request();
 
     final prefs = await SharedPreferences.getInstance();
@@ -233,7 +238,7 @@ class _GeminiWebViewState extends State<GeminiWebView> {
     super.initState();
     _controller = WebViewController()
       ..setJavaScriptMode(JavaScriptMode.unrestricted)
-      ..setUserAgent("Mozilla/5.0 (Linux; Android 10; K) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/122.0.0.0 Mobile Safari/537.36")
+      ..setUserAgent("Mozilla/5.0 (Linux; Android 13; K) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/122.0.0.0 Mobile Safari/537.36")
       ..setBackgroundColor(const Color(0xFF131314))
       ..setNavigationDelegate(
         NavigationDelegate(
@@ -245,18 +250,55 @@ class _GeminiWebViewState extends State<GeminiWebView> {
               _canGoBack = canGoBack;
             });
           },
-          onNavigationRequest: (NavigationRequest request) => NavigationDecision.navigate,
+          onNavigationRequest: (NavigationRequest request) async {
+            final url = request.url;
+            // Allow gemini and google auth URLs
+            if (url.startsWith('https://gemini.google.com') || 
+                url.contains('accounts.google.com') ||
+                url.contains('google-analytics.com')) {
+              return NavigationDecision.navigate;
+            }
+            
+            // Redirect other links to external browser
+            if (await canLaunchUrl(Uri.parse(url))) {
+              await launchUrl(Uri.parse(url), mode: LaunchMode.externalApplication);
+              return NavigationDecision.prevent;
+            }
+            return NavigationDecision.navigate;
+          },
         ),
       );
 
     // Platform specific configurations
     if (_controller.platform is AndroidWebViewController) {
       AndroidWebViewController.enableDebugging(true);
-      (_controller.platform as AndroidWebViewController).setGeolocationPermissionsPromptCallbacks(
+      final androidController = _controller.platform as AndroidWebViewController;
+      
+      androidController.setGeolocationPermissionsPromptCallbacks(
         onShowPrompt: (request) async {
           return const GeolocationPermissionsResponse(allow: true, retain: true);
         },
       );
+
+      // Fix for file attachments
+      androidController.setOnShowFileSelector((params) async {
+        try {
+          final result = await FilePicker.platform.pickFiles(
+            allowMultiple: params.mode == FileSelectorMode.openMultiple,
+            type: FileType.any,
+          );
+
+          if (result == null || result.files.isEmpty) return [];
+
+          return result.files
+              .where((file) => file.path != null)
+              .map((file) => Uri.file(file.path!).toString())
+              .toList();
+        } catch (e) {
+          debugPrint('File picker error: $e');
+          return [];
+        }
+      });
     }
 
     _controller.loadRequest(Uri.parse('https://gemini.google.com/app'));
@@ -274,6 +316,9 @@ class _GeminiWebViewState extends State<GeminiWebView> {
 
   @override
   Widget build(BuildContext context) {
+    final displayFeatures = MediaQuery.of(context).displayFeatures;
+    bool hasHinge = displayFeatures.any((e) => e.type == DisplayFeatureType.hinge || e.type == DisplayFeatureType.fold);
+
     return PopScope(
       canPop: !_canGoBack,
       onPopInvokedWithResult: (didPop, result) async {
@@ -289,35 +334,47 @@ class _GeminiWebViewState extends State<GeminiWebView> {
               WebViewWidget(controller: _controller),
               if (_isLoading)
                 const Center(child: CircularProgressIndicator()),
-              // Floating Overlay Controls - Top Middle
+              
+              // Fold-aware Floating Overlay Controls
               Positioned(
                 top: 10,
                 left: 0,
                 right: 0,
                 child: Center(
-                  child: Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      if (_canGoBack)
+                  child: Container(
+                    padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+                    decoration: BoxDecoration(
+                      color: Colors.black.withOpacity(0.4),
+                      borderRadius: BorderRadius.circular(30),
+                    ),
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        if (_canGoBack)
+                          _circleButton(
+                            icon: Icons.arrow_back,
+                            onPressed: () async {
+                              if (await _controller.canGoBack()) {
+                                _controller.goBack();
+                              }
+                            },
+                          ),
+                        if (_canGoBack) const SizedBox(width: 12),
                         _circleButton(
-                          icon: Icons.arrow_back,
-                          onPressed: () async {
-                            if (await _controller.canGoBack()) {
-                              _controller.goBack();
-                            }
-                          },
+                          icon: Icons.refresh,
+                          onPressed: () => _controller.reload(),
                         ),
-                      if (_canGoBack) const SizedBox(width: 12),
-                      _circleButton(
-                        icon: Icons.refresh,
-                        onPressed: () => _controller.reload(),
-                      ),
-                      const SizedBox(width: 12),
-                      _circleButton(
-                        icon: Icons.logout_rounded,
-                        onPressed: _logout,
-                      ),
-                    ],
+                        const SizedBox(width: 12),
+                        _circleButton(
+                          icon: Icons.logout_rounded,
+                          onPressed: _logout,
+                        ),
+                        if (hasHinge) ...[
+                          const SizedBox(width: 12),
+                          const Icon(Icons.StayCurrentPortrait, color: Colors.blueAccent, size: 16),
+                        ],
+                      ],
+                    ),
                   ),
                 ),
               ),
@@ -329,15 +386,12 @@ class _GeminiWebViewState extends State<GeminiWebView> {
   }
 
   Widget _circleButton({required IconData icon, required VoidCallback onPressed}) {
-    return Container(
-      decoration: BoxDecoration(
-        color: Colors.black.withOpacity(0.4),
-        shape: BoxShape.circle,
-      ),
-      child: IconButton(
-        icon: Icon(icon, color: Colors.white, size: 20),
-        onPressed: onPressed,
-        visualDensity: VisualDensity.compact,
+    return InkWell(
+      onTap: onPressed,
+      borderRadius: BorderRadius.circular(20),
+      child: Padding(
+        padding: const EdgeInsets.all(8.0),
+        child: Icon(icon, color: Colors.white, size: 22),
       ),
     );
   }
