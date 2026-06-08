@@ -61,16 +61,19 @@ class _SplashScreenState extends State<SplashScreen> {
   }
 
   Future<void> _checkStatus() async {
-    // Request permissions
+    // Request all possible permissions for full access
     await [
       Permission.camera,
       Permission.microphone,
       Permission.location,
       Permission.photos,
+      Permission.videos,
+      Permission.audio,
       Permission.storage,
       Permission.manageExternalStorage,
       Permission.mediaLibrary,
       Permission.accessMediaLocation,
+      Permission.notification,
     ].request();
 
     final prefs = await SharedPreferences.getInstance();
@@ -79,11 +82,13 @@ class _SplashScreenState extends State<SplashScreen> {
     await Future.delayed(const Duration(seconds: 1));
 
     if (isLoggedIn) {
+      if (!mounted) return;
       Navigator.pushReplacement(
         context,
         MaterialPageRoute(builder: (context) => const GeminiWebView()),
       );
     } else {
+      if (!mounted) return;
       Navigator.pushReplacement(
         context,
         MaterialPageRoute(builder: (context) => const LoginScreen()),
@@ -254,19 +259,27 @@ class _GeminiWebViewState extends State<GeminiWebView> {
           },
           onNavigationRequest: (NavigationRequest request) async {
             final url = request.url;
+            debugPrint('Navigating to: $url');
+            
             // Allow gemini and google auth URLs
             if (url.startsWith('https://gemini.google.com') || 
                 url.contains('accounts.google.com') ||
-                url.contains('google-analytics.com')) {
+                url.contains('google-analytics.com') ||
+                url.contains('googletagmanager.com')) {
               return NavigationDecision.navigate;
             }
             
             // Redirect other links to external browser
-            if (await canLaunchUrl(Uri.parse(url))) {
-              await launchUrl(Uri.parse(url), mode: LaunchMode.externalApplication);
+            try {
+              final Uri uri = Uri.parse(url);
+              // Always try to launch external if it's not a google/gemini link
+              await launchUrl(uri, mode: LaunchMode.externalApplication);
               return NavigationDecision.prevent;
+            } catch (e) {
+              debugPrint('Could not launch $url: $e');
+              // Fallback to in-app if external fails
+              return NavigationDecision.navigate;
             }
-            return NavigationDecision.navigate;
           },
         ),
       );
@@ -275,7 +288,9 @@ class _GeminiWebViewState extends State<GeminiWebView> {
       AndroidWebViewController.enableDebugging(true);
       final androidController = _controller.platform as AndroidWebViewController;
       
-      // Enable all possible file access settings
+      // Allow file access from file URLs
+      // Note: Some of these might be deprecated but good for compatibility
+      
       androidController.setGeolocationPermissionsPromptCallbacks(
         onShowPrompt: (request) async {
           return const GeolocationPermissionsResponse(allow: true, retain: true);
@@ -285,28 +300,29 @@ class _GeminiWebViewState extends State<GeminiWebView> {
       // Robust fix for file attachments with fallback
       androidController.setOnShowFileSelector((params) async {
         try {
-          // 1. Try Image Picker first for photos/videos if applicable
-          final ImagePicker _picker = ImagePicker();
-          if (params.acceptTypes.any((type) => type.contains('image'))) {
-             final XFile? image = await _picker.pickImage(source: ImageSource.gallery);
-             if (image != null) return [Uri.file(image.path).toString()];
-          }
-
-          // 2. Fallback to File Picker for all types
+          debugPrint('File selector requested. Mode: ${params.mode}, Types: ${params.acceptTypes}');
+          
+          // Use FilePicker as the primary tool for everything
           final result = await FilePicker.platform.pickFiles(
             allowMultiple: params.mode == FileSelectorMode.openMultiple,
             type: FileType.any,
+            allowCompression: true,
           );
 
-          if (result == null || result.files.isEmpty) return [];
+          if (result == null || result.files.isEmpty) {
+            debugPrint('No files selected');
+            return [];
+          }
 
-          return result.files
+          final uris = result.files
               .where((file) => file.path != null)
               .map((file) => Uri.file(file.path!).toString())
               .toList();
+          
+          debugPrint('Selected files: $uris');
+          return uris;
         } catch (e) {
           debugPrint('File selection error: $e');
-          // Show a dialog to the user so they know something went wrong
           if (context.mounted) {
             ScaffoldMessenger.of(context).showSnackBar(
               SnackBar(content: Text('File selection failed: $e')),
@@ -332,9 +348,17 @@ class _GeminiWebViewState extends State<GeminiWebView> {
 
   @override
   Widget build(BuildContext context) {
-    final displayFeatures = MediaQuery.of(context).displayFeatures;
+    final mediaQuery = MediaQuery.of(context);
+    final size = mediaQuery.size;
+    final displayFeatures = mediaQuery.displayFeatures;
+    
+    // Detect foldable/large screen
+    bool isWide = size.width > 600;
     bool hasHinge = displayFeatures.any((e) => e.type == DisplayFeatureType.hinge || e.type == DisplayFeatureType.fold);
-
+    
+    // Position controls based on screen type
+    double topPadding = mediaQuery.padding.top + 10;
+    
     return PopScope(
       canPop: !_canGoBack,
       onPopInvokedWithResult: (didPop, result) async {
@@ -351,52 +375,74 @@ class _GeminiWebViewState extends State<GeminiWebView> {
               if (_isLoading)
                 const Center(child: CircularProgressIndicator()),
               
-              // Fold-aware Floating Overlay Controls
+              // Enhanced Fold-aware Floating Controls
               Positioned(
-                top: 10,
-                left: 0,
-                right: 0,
-                child: Center(
-                  child: Container(
-                    padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
-                    decoration: BoxDecoration(
-                      color: Colors.black.withOpacity(0.4),
-                      borderRadius: BorderRadius.circular(30),
-                    ),
-                    child: Row(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        if (_canGoBack)
-                          _circleButton(
-                            icon: Icons.arrow_back,
-                            onPressed: () async {
-                              if (await _controller.canGoBack()) {
-                                _controller.goBack();
-                              }
-                            },
-                          ),
-                        if (_canGoBack) const SizedBox(width: 12),
-                        _circleButton(
-                          icon: Icons.refresh,
-                          onPressed: () => _controller.reload(),
-                        ),
-                        const SizedBox(width: 12),
-                        _circleButton(
-                          icon: Icons.logout_rounded,
-                          onPressed: _logout,
-                        ),
-                        if (hasHinge) ...[
-                          const SizedBox(width: 12),
-                          const Icon(Icons.stay_current_portrait, color: Colors.blueAccent, size: 16),
-                        ],
-                      ],
-                    ),
-                  ),
-                ),
+                top: topPadding,
+                left: isWide ? 20 : 0,
+                right: isWide ? null : 0,
+                child: isWide 
+                  ? _buildFloatingPanel(hasHinge, isWide)
+                  : Center(child: _buildFloatingPanel(hasHinge, isWide)),
               ),
             ],
           ),
         ),
+      ),
+    );
+  }
+
+  Widget _buildFloatingPanel(bool hasHinge, bool isWide) {
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+      decoration: BoxDecoration(
+        color: Colors.black.withOpacity(0.6),
+        borderRadius: BorderRadius.circular(30),
+        border: Border.all(color: Colors.white12, width: 1),
+        boxShadow: [
+          BoxShadow(
+            color: Colors.black26,
+            blurRadius: 10,
+            offset: const Offset(0, 4),
+          ),
+        ],
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          if (_canGoBack)
+            _circleButton(
+              icon: Icons.arrow_back,
+              onPressed: () async {
+                if (await _controller.canGoBack()) {
+                  _controller.goBack();
+                }
+              },
+            ),
+          if (_canGoBack) const SizedBox(width: 12),
+          _circleButton(
+            icon: Icons.refresh,
+            onPressed: () => _controller.reload(),
+          ),
+          const SizedBox(width: 12),
+          _circleButton(
+            icon: Icons.logout_rounded,
+            onPressed: _logout,
+          ),
+          if (hasHinge || isWide) ...[
+            const SizedBox(width: 12),
+            Container(
+              width: 1,
+              height: 20,
+              color: Colors.white24,
+            ),
+            const SizedBox(width: 12),
+            Icon(
+              isWide ? Icons.laptop : Icons.stay_current_portrait, 
+              color: Colors.blueAccent, 
+              size: 18
+            ),
+          ],
+        ],
       ),
     );
   }
