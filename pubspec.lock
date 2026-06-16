@@ -202,10 +202,10 @@ packages:
     dependency: "direct main"
     description:
       name: flutter_meta_wearables_dat
-      sha256: "3edc3689dad70e0e125dd47eeabb7eb6976e0ed6c04fce3c2859f86fa72c9fce"
+      sha256: "4684a6704f41a7724f78e2f41c8d03afe24aad5e4ee01b012cf133d23cc15763"
       url: "https://pub.dev"
     source: hosted
-    version: "0.1.2"
+    version: "0.5.3"
   flutter_plugin_android_lifecycle:
     dependency: transitive
     description:

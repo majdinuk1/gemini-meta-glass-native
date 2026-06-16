@@ -1,12 +1,10 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
-import 'package:shared_preferences/shared_preferences.dart';
 import 'package:google_generative_ai/google_generative_ai.dart';
 import 'package:flutter_meta_wearables_dat/flutter_meta_wearables_dat.dart';
 import 'package:permission_handler/permission_handler.dart';
 import 'package:wakelock_plus/wakelock_plus.dart';
 import 'dart:async';
-import 'dart:convert';
 import 'dart:typed_data';
 
 void main() {
@@ -43,28 +41,13 @@ class MainNavigator extends StatefulWidget {
 
 class _MainNavigatorState extends State<MainNavigator> {
   @override
-  void initState() {
-    super.initState();
-    _initMetaSDK();
-  }
-
-  Future<void> _initMetaSDK() async {
-    try {
-      await MetaWearablesDat.initialize();
-      print("Meta SDK Initialized");
-    } catch (e) {
-      print("Meta SDK Error: $e");
-    }
-  }
-
-  @override
   Widget build(BuildContext context) {
     return Scaffold(
       body: Center(
         child: Column(
           mainAxisAlignment: MainAxisAlignment.center,
           children: [
-            const Icon(Icons.glasses, size: 100, color: Colors.blueAccent),
+            const Icon(Icons.smart_toy, size: 100, color: Colors.blueAccent),
             const SizedBox(height: 40),
             ElevatedButton.icon(
               onPressed: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const MetaGlassScreen())),
@@ -90,42 +73,71 @@ class _MetaGlassScreenState extends State<MetaGlassScreen> {
   String _status = "Disconnected";
   bool _isStreaming = false;
   int? _textureId;
-  WearableDevice? _connectedDevice;
   final List<Map<String, String>> _messages = [];
   late GenerativeModel _model;
   final String _apiKey = "AIzaSyCcKAT53P6Tqb_Il6KqUv0WgE-5-uLjIro";
+  StreamSubscription? _stateSubscription;
+  StreamSubscription? _deviceSubscription;
 
   @override
   void initState() {
     super.initState();
     _model = GenerativeModel(model: 'gemini-1.5-flash', apiKey: _apiKey);
+    _setupListeners();
     _connectToGlasses();
+  }
+
+  void _setupListeners() {
+    _stateSubscription = MetaWearablesDat.streamSessionStateStream().listen((state) {
+      setState(() => _status = "Session: ${state.name}");
+      if (state == StreamSessionState.streaming) {
+        setState(() => _isStreaming = true);
+      } else {
+        setState(() => _isStreaming = false);
+      }
+    });
+
+    _deviceSubscription = MetaWearablesDat.activeDeviceStream().listen((isAvailable) {
+      if (isAvailable && !_isStreaming) {
+        _startStream();
+      }
+    });
+  }
+
+  @override
+  void dispose() {
+    _stateSubscription?.cancel();
+    _deviceSubscription?.cancel();
+    super.dispose();
   }
 
   Future<void> _connectToGlasses() async {
     setState(() => _status = "Requesting Permissions...");
-    await [Permission.bluetoothScan, Permission.bluetoothConnect, Permission.location, Permission.camera, Permission.microphone].request();
+    await [
+      Permission.bluetoothScan, 
+      Permission.bluetoothConnect, 
+      Permission.location, 
+      Permission.camera, 
+      Permission.microphone
+    ].request();
+
+    await MetaWearablesDat.requestAndroidPermissions();
+    await MetaWearablesDat.requestCameraPermission();
 
     try {
-      setState(() => _status = "Searching for Glasses...");
-      final device = await MetaWearablesDat.register();
-      setState(() {
-        _connectedDevice = device;
-        _status = "Connected to ${device.name}";
-      });
-      _startStream();
+      setState(() => _status = "Opening Meta Registration...");
+      await MetaWearablesDat.startRegistration();
     } catch (e) {
-      setState(() => _status = "Connection Failed: $e");
+      setState(() => _status = "Error: $e");
     }
   }
 
   Future<void> _startStream() async {
-    if (_connectedDevice == null) return;
     try {
-      final textureId = await MetaWearablesDat.startStreamSession(_connectedDevice!.uuid);
+      // Passing null to deviceUUID uses the currently active/paired device
+      final textureId = await MetaWearablesDat.startStreamSession(null);
       setState(() {
         _textureId = textureId;
-        _isStreaming = true;
       });
     } catch (e) {
       setState(() => _status = "Stream Error: $e");
@@ -133,10 +145,10 @@ class _MetaGlassScreenState extends State<MetaGlassScreen> {
   }
 
   Future<void> _captureAndAsk() async {
-    if (_connectedDevice == null) return;
     setState(() => _status = "Gemini is looking...");
     try {
-      final imageBytes = await MetaWearablesDat.capturePhoto(_connectedDevice!.uuid);
+      final capturedPhoto = await MetaWearablesDat.capturePhoto(null);
+      final imageBytes = capturedPhoto.bytes;
       final prompt = "What do you see through my glasses? Describe it concisely.";
       
       setState(() => _messages.add({"role": "user", "text": "Look and Tell triggered"}));
@@ -154,13 +166,6 @@ class _MetaGlassScreenState extends State<MetaGlassScreen> {
         _status = "Connected";
       });
       
-      // Send text to glasses display
-      await MetaWearablesDat.sendNotification(
-        _connectedDevice!.uuid, 
-        title: "Gemini", 
-        message: response.text ?? ""
-      );
-
     } catch (e) {
       setState(() => _status = "Capture Error: $e");
     }
