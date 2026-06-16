@@ -1,225 +1,76 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:shared_preferences/shared_preferences.dart';
-import 'package:webview_flutter/webview_flutter.dart';
-import 'package:webview_flutter_android/webview_flutter_android.dart';
+import 'package:google_generative_ai/google_generative_ai.dart';
+import 'package:flutter_meta_wearables_dat/flutter_meta_wearables_dat.dart';
 import 'package:permission_handler/permission_handler.dart';
 import 'package:wakelock_plus/wakelock_plus.dart';
-import 'package:url_launcher/url_launcher.dart';
-import 'package:file_picker/file_picker.dart';
-import 'package:image_picker/image_picker.dart';
-import 'dart:io';
-import 'dart:ui';
+import 'dart:async';
+import 'dart:convert';
+import 'dart:typed_data';
 
 void main() {
   WidgetsFlutterBinding.ensureInitialized();
-  
-  // Enable Full Screen
-  SystemChrome.setEnabledSystemUIMode(SystemUiMode.immersiveSticky);
-  
-  // Enable Wake Lock
   WakelockPlus.enable();
-
-  SystemChrome.setSystemUIOverlayStyle(const SystemUiOverlayStyle(
-    statusBarColor: Colors.transparent,
-    statusBarIconBrightness: Brightness.light,
-  ));
-  runApp(const GeminiWrapperApp());
+  runApp(const GeminiMetaApp());
 }
 
-class GeminiWrapperApp extends StatelessWidget {
-  const GeminiWrapperApp({Key? key}) : super(key: key);
+class GeminiMetaApp extends StatelessWidget {
+  const GeminiMetaApp({super.key});
 
   @override
   Widget build(BuildContext context) {
     return MaterialApp(
-      title: 'Gemini Private Wrapper',
+      title: 'Gemini Meta Native',
       theme: ThemeData(
         brightness: Brightness.dark,
-        primaryColor: const Color(0xFF1A73E8),
+        primaryColor: Colors.blueAccent,
         useMaterial3: true,
-        scaffoldBackgroundColor: const Color(0xFF131314),
+        scaffoldBackgroundColor: Colors.black,
       ),
-      home: const SplashScreen(),
+      home: const MainNavigator(),
       debugShowCheckedModeBanner: false,
     );
   }
 }
 
-class SplashScreen extends StatefulWidget {
-  const SplashScreen({Key? key}) : super(key: key);
+class MainNavigator extends StatefulWidget {
+  const MainNavigator({super.key});
 
   @override
-  _SplashScreenState createState() => _SplashScreenState();
+  State<MainNavigator> createState() => _MainNavigatorState();
 }
 
-class _SplashScreenState extends State<SplashScreen> {
+class _MainNavigatorState extends State<MainNavigator> {
   @override
   void initState() {
     super.initState();
-    _checkStatus();
+    _initMetaSDK();
   }
 
-  Future<void> _checkStatus() async {
-    // Request all possible permissions for full access
-    await [
-      Permission.camera,
-      Permission.microphone,
-      Permission.location,
-      Permission.photos,
-      Permission.videos,
-      Permission.audio,
-      Permission.storage,
-      Permission.manageExternalStorage,
-      Permission.mediaLibrary,
-      Permission.accessMediaLocation,
-      Permission.notification,
-    ].request();
-
-    final prefs = await SharedPreferences.getInstance();
-    final isLoggedIn = prefs.getBool('is_logged_in') ?? false;
-
-    await Future.delayed(const Duration(seconds: 1));
-
-    if (isLoggedIn) {
-      if (!mounted) return;
-      Navigator.pushReplacement(
-        context,
-        MaterialPageRoute(builder: (context) => const GeminiWebView()),
-      );
-    } else {
-      if (!mounted) return;
-      Navigator.pushReplacement(
-        context,
-        MaterialPageRoute(builder: (context) => const LoginScreen()),
-      );
+  Future<void> _initMetaSDK() async {
+    try {
+      await MetaWearablesDat.initialize();
+      print("Meta SDK Initialized");
+    } catch (e) {
+      print("Meta SDK Error: $e");
     }
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    return const Scaffold(
-      body: Center(
-        child: Column(
-          mainAxisAlignment: MainAxisAlignment.center,
-          children: [
-            Icon(Icons.auto_awesome, size: 100, color: Colors.blueAccent),
-            SizedBox(height: 20),
-            CircularProgressIndicator(),
-          ],
-        ),
-      ),
-    );
-  }
-}
-
-class LoginScreen extends StatefulWidget {
-  const LoginScreen({Key? key}) : super(key: key);
-
-  @override
-  _LoginScreenState createState() => _LoginScreenState();
-}
-
-class _LoginScreenState extends State<LoginScreen> {
-  final _usernameController = TextEditingController();
-  final _passwordController = TextEditingController();
-  bool _isObscured = true;
-
-  Future<void> _handleLogin() async {
-    final username = _usernameController.text.trim();
-    final password = _passwordController.text.trim();
-
-    if (username.isEmpty || password.isEmpty) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Please fill all fields')),
-      );
-      return;
-    }
-
-    final prefs = await SharedPreferences.getInstance();
-    final savedUser = prefs.getString('saved_username');
-    final savedPass = prefs.getString('saved_password');
-
-    if (savedUser == null) {
-      await prefs.setString('saved_username', username);
-      await prefs.setString('saved_password', password);
-      await prefs.setBool('is_logged_in', true);
-      _goToWeb();
-    } else {
-      if (username == savedUser && password == savedPass) {
-        await prefs.setBool('is_logged_in', true);
-        _goToWeb();
-      } else {
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text('Invalid credentials')),
-        );
-      }
-    }
-  }
-
-  void _goToWeb() {
-    Navigator.pushReplacement(
-      context,
-      MaterialPageRoute(builder: (context) => const GeminiWebView()),
-    );
   }
 
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      body: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 30),
+      body: Center(
         child: Column(
           mainAxisAlignment: MainAxisAlignment.center,
           children: [
-            const Icon(Icons.security, size: 80, color: Colors.blueAccent),
-            const SizedBox(height: 10),
-            const Text(
-              'Gemini Private Login',
-              style: TextStyle(fontSize: 24, fontWeight: FontWeight.bold),
-            ),
+            const Icon(Icons.glasses, size: 100, color: Colors.blueAccent),
             const SizedBox(height: 40),
-            TextField(
-              controller: _usernameController,
-              decoration: InputDecoration(
-                labelText: 'Username',
-                prefixIcon: const Icon(Icons.person),
-                border: OutlineInputBorder(borderRadius: BorderRadius.circular(12)),
-              ),
-            ),
-            const SizedBox(height: 20),
-            TextField(
-              controller: _passwordController,
-              obscureText: _isObscured,
-              decoration: InputDecoration(
-                labelText: 'Password',
-                prefixIcon: const Icon(Icons.lock),
-                suffixIcon: IconButton(
-                  icon: Icon(_isObscured ? Icons.visibility : Icons.visibility_off),
-                  onPressed: () => setState(() => _isObscured = !_isObscured),
-                ),
-                border: OutlineInputBorder(borderRadius: BorderRadius.circular(12)),
-              ),
-            ),
-            const SizedBox(height: 40),
-            SizedBox(
-              width: double.infinity,
-              height: 55,
-              child: ElevatedButton(
-                onPressed: _handleLogin,
-                style: ElevatedButton.styleFrom(
-                  backgroundColor: Colors.blueAccent,
-                  foregroundColor: Colors.white,
-                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
-                ),
-                child: const Text('Access Gemini', style: TextStyle(fontSize: 18)),
-              ),
-            ),
-            const SizedBox(height: 20),
-            const Text(
-              'First time? The credentials you enter will become your permanent login.',
-              textAlign: TextAlign.center,
-              style: TextStyle(color: Colors.grey, fontSize: 12),
+            ElevatedButton.icon(
+              onPressed: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const MetaGlassScreen())),
+              icon: const Icon(Icons.cast_connected),
+              label: const Text("Connect Meta Glasses"),
+              style: ElevatedButton.styleFrom(padding: const EdgeInsets.all(20)),
             ),
           ],
         ),
@@ -228,232 +79,137 @@ class _LoginScreenState extends State<LoginScreen> {
   }
 }
 
-class GeminiWebView extends StatefulWidget {
-  const GeminiWebView({Key? key}) : super(key: key);
+class MetaGlassScreen extends StatefulWidget {
+  const MetaGlassScreen({super.key});
 
   @override
-  State<GeminiWebView> createState() => _GeminiWebViewState();
+  State<MetaGlassScreen> createState() => _MetaGlassScreenState();
 }
 
-class _GeminiWebViewState extends State<GeminiWebView> {
-  late final WebViewController _controller;
-  bool _isLoading = true;
-  bool _canGoBack = false;
+class _MetaGlassScreenState extends State<MetaGlassScreen> {
+  String _status = "Disconnected";
+  bool _isStreaming = false;
+  int? _textureId;
+  WearableDevice? _connectedDevice;
+  final List<Map<String, String>> _messages = [];
+  late GenerativeModel _model;
+  final String _apiKey = "AIzaSyCcKAT53P6Tqb_Il6KqUv0WgE-5-uLjIro";
 
   @override
   void initState() {
     super.initState();
-    _controller = WebViewController()
-      ..setJavaScriptMode(JavaScriptMode.unrestricted)
-      ..setUserAgent("Mozilla/5.0 (Linux; Android 13; K) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/122.0.0.0 Mobile Safari/537.36")
-      ..setBackgroundColor(const Color(0xFF131314))
-      ..setNavigationDelegate(
-        NavigationDelegate(
-          onPageStarted: (String url) => setState(() => _isLoading = true),
-          onPageFinished: (String url) async {
-            final canGoBack = await _controller.canGoBack();
-            setState(() {
-              _isLoading = false;
-              _canGoBack = canGoBack;
-            });
-          },
-          onNavigationRequest: (NavigationRequest request) async {
-            final url = request.url;
-            debugPrint('Navigating to: $url');
-            
-            // Allow gemini and google auth URLs
-            if (url.startsWith('https://gemini.google.com') || 
-                url.contains('accounts.google.com') ||
-                url.contains('google-analytics.com') ||
-                url.contains('googletagmanager.com')) {
-              return NavigationDecision.navigate;
-            }
-            
-            // Redirect other links to external browser
-            try {
-              final Uri uri = Uri.parse(url);
-              // Always try to launch external if it's not a google/gemini link
-              await launchUrl(uri, mode: LaunchMode.externalApplication);
-              return NavigationDecision.prevent;
-            } catch (e) {
-              debugPrint('Could not launch $url: $e');
-              // Fallback to in-app if external fails
-              return NavigationDecision.navigate;
-            }
-          },
-        ),
-      );
-
-    if (_controller.platform is AndroidWebViewController) {
-      AndroidWebViewController.enableDebugging(true);
-      final androidController = _controller.platform as AndroidWebViewController;
-      
-      // Allow file access from file URLs
-      // Note: Some of these might be deprecated but good for compatibility
-      
-      androidController.setGeolocationPermissionsPromptCallbacks(
-        onShowPrompt: (request) async {
-          return const GeolocationPermissionsResponse(allow: true, retain: true);
-        },
-      );
-
-      // Robust fix for file attachments with fallback
-      androidController.setOnShowFileSelector((params) async {
-        try {
-          debugPrint('File selector requested. Mode: ${params.mode}, Types: ${params.acceptTypes}');
-          
-          // Use FilePicker as the primary tool for everything
-          final result = await FilePicker.platform.pickFiles(
-            allowMultiple: params.mode == FileSelectorMode.openMultiple,
-            type: FileType.any,
-            allowCompression: true,
-          );
-
-          if (result == null || result.files.isEmpty) {
-            debugPrint('No files selected');
-            return [];
-          }
-
-          final uris = result.files
-              .where((file) => file.path != null)
-              .map((file) => Uri.file(file.path!).toString())
-              .toList();
-          
-          debugPrint('Selected files: $uris');
-          return uris;
-        } catch (e) {
-          debugPrint('File selection error: $e');
-          if (context.mounted) {
-            ScaffoldMessenger.of(context).showSnackBar(
-              SnackBar(content: Text('File selection failed: $e')),
-            );
-          }
-          return [];
-        }
-      });
-    }
-
-    _controller.loadRequest(Uri.parse('https://gemini.google.com/app'));
+    _model = GenerativeModel(model: 'gemini-1.5-flash', apiKey: _apiKey);
+    _connectToGlasses();
   }
 
-  Future<void> _logout() async {
-    final prefs = await SharedPreferences.getInstance();
-    await prefs.setBool('is_logged_in', false);
-    if (!mounted) return;
-    Navigator.pushReplacement(
-      context,
-      MaterialPageRoute(builder: (context) => const LoginScreen()),
-    );
+  Future<void> _connectToGlasses() async {
+    setState(() => _status = "Requesting Permissions...");
+    await [Permission.bluetoothScan, Permission.bluetoothConnect, Permission.location, Permission.camera, Permission.microphone].request();
+
+    try {
+      setState(() => _status = "Searching for Glasses...");
+      final device = await MetaWearablesDat.register();
+      setState(() {
+        _connectedDevice = device;
+        _status = "Connected to ${device.name}";
+      });
+      _startStream();
+    } catch (e) {
+      setState(() => _status = "Connection Failed: $e");
+    }
+  }
+
+  Future<void> _startStream() async {
+    if (_connectedDevice == null) return;
+    try {
+      final textureId = await MetaWearablesDat.startStreamSession(_connectedDevice!.uuid);
+      setState(() {
+        _textureId = textureId;
+        _isStreaming = true;
+      });
+    } catch (e) {
+      setState(() => _status = "Stream Error: $e");
+    }
+  }
+
+  Future<void> _captureAndAsk() async {
+    if (_connectedDevice == null) return;
+    setState(() => _status = "Gemini is looking...");
+    try {
+      final imageBytes = await MetaWearablesDat.capturePhoto(_connectedDevice!.uuid);
+      final prompt = "What do you see through my glasses? Describe it concisely.";
+      
+      setState(() => _messages.add({"role": "user", "text": "Look and Tell triggered"}));
+
+      final content = [
+        Content.multi([
+          TextPart(prompt),
+          DataPart('image/jpeg', imageBytes),
+        ])
+      ];
+
+      final response = await _model.generateContent(content);
+      setState(() {
+        _messages.add({"role": "bot", "text": response.text ?? "I can't see clearly."});
+        _status = "Connected";
+      });
+      
+      // Send text to glasses display
+      await MetaWearablesDat.sendNotification(
+        _connectedDevice!.uuid, 
+        title: "Gemini", 
+        message: response.text ?? ""
+      );
+
+    } catch (e) {
+      setState(() => _status = "Capture Error: $e");
+    }
   }
 
   @override
   Widget build(BuildContext context) {
-    final mediaQuery = MediaQuery.of(context);
-    final size = mediaQuery.size;
-    final displayFeatures = mediaQuery.displayFeatures;
-    
-    // Detect foldable/large screen
-    bool isWide = size.width > 600;
-    bool hasHinge = displayFeatures.any((e) => e.type == DisplayFeatureType.hinge || e.type == DisplayFeatureType.fold);
-    
-    // Position controls based on screen type
-    double topPadding = mediaQuery.padding.top + 10;
-    
-    return PopScope(
-      canPop: !_canGoBack,
-      onPopInvokedWithResult: (didPop, result) async {
-        if (didPop) return;
-        if (_canGoBack) {
-          await _controller.goBack();
-        }
-      },
-      child: Scaffold(
-        body: SafeArea(
-          child: Stack(
-            children: [
-              WebViewWidget(controller: _controller),
-              if (_isLoading)
-                const Center(child: CircularProgressIndicator()),
-              
-              // Enhanced Fold-aware Floating Controls
-              Positioned(
-                top: topPadding,
-                left: isWide ? 20 : 0,
-                right: isWide ? null : 0,
-                child: isWide 
-                  ? _buildFloatingPanel(hasHinge, isWide)
-                  : Center(child: _buildFloatingPanel(hasHinge, isWide)),
-              ),
-            ],
-          ),
-        ),
-      ),
-    );
-  }
-
-  Widget _buildFloatingPanel(bool hasHinge, bool isWide) {
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
-      decoration: BoxDecoration(
-        color: Colors.black.withOpacity(0.6),
-        borderRadius: BorderRadius.circular(30),
-        border: Border.all(color: Colors.white12, width: 1),
-        boxShadow: [
-          BoxShadow(
-            color: Colors.black26,
-            blurRadius: 10,
-            offset: const Offset(0, 4),
-          ),
-        ],
-      ),
-      child: Row(
-        mainAxisSize: MainAxisSize.min,
+    return Scaffold(
+      appBar: AppBar(title: Text(_status, style: const TextStyle(fontSize: 14))),
+      body: Column(
         children: [
-          if (_canGoBack)
-            _circleButton(
-              icon: Icons.arrow_back,
-              onPressed: () async {
-                if (await _controller.canGoBack()) {
-                  _controller.goBack();
-                }
+          Expanded(
+            flex: 2,
+            child: _isStreaming && _textureId != null
+                ? Container(
+                    margin: const EdgeInsets.all(10),
+                    decoration: BoxDecoration(border: Border.all(color: Colors.blueAccent)),
+                    child: Texture(textureId: _textureId!),
+                  )
+                : const Center(child: Text("Waiting for POV Stream...")),
+          ),
+          Expanded(
+            flex: 3,
+            child: ListView.builder(
+              padding: const EdgeInsets.all(10),
+              itemCount: _messages.length,
+              itemBuilder: (context, i) {
+                final m = _messages[i];
+                return Align(
+                  alignment: m['role'] == 'user' ? Alignment.centerRight : Alignment.centerLeft,
+                  child: Container(
+                    padding: const EdgeInsets.all(12),
+                    margin: const EdgeInsets.symmetric(vertical: 5),
+                    decoration: BoxDecoration(
+                      color: m['role'] == 'user' ? Colors.blueAccent : Colors.white10,
+                      borderRadius: BorderRadius.circular(15),
+                    ),
+                    child: Text(m['text'] ?? ""),
+                  ),
+                );
               },
             ),
-          if (_canGoBack) const SizedBox(width: 12),
-          _circleButton(
-            icon: Icons.refresh,
-            onPressed: () => _controller.reload(),
           ),
-          const SizedBox(width: 12),
-          _circleButton(
-            icon: Icons.logout_rounded,
-            onPressed: _logout,
-          ),
-          if (hasHinge || isWide) ...[
-            const SizedBox(width: 12),
-            Container(
-              width: 1,
-              height: 20,
-              color: Colors.white24,
-            ),
-            const SizedBox(width: 12),
-            Icon(
-              isWide ? Icons.laptop : Icons.stay_current_portrait, 
-              color: Colors.blueAccent, 
-              size: 18
-            ),
-          ],
         ],
       ),
-    );
-  }
-
-  Widget _circleButton({required IconData icon, required VoidCallback onPressed}) {
-    return InkWell(
-      onTap: onPressed,
-      borderRadius: BorderRadius.circular(20),
-      child: Padding(
-        padding: const EdgeInsets.all(8.0),
-        child: Icon(icon, color: Colors.white, size: 22),
+      floatingActionButton: FloatingActionButton.large(
+        onPressed: _captureAndAsk,
+        backgroundColor: Colors.blueAccent,
+        child: const Icon(Icons.remove_red_eye),
       ),
     );
   }
