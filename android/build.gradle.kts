@@ -2,6 +2,13 @@ allprojects {
     repositories {
         google()
         mavenCentral()
+        maven {
+            url = uri("https://maven.pkg.github.com/facebook/meta-wearables-dat-android")
+            credentials {
+                username = "majdinuk1"
+                password = System.getenv("GH_TOKEN") ?: ""
+            }
+        }
     }
 }
 
