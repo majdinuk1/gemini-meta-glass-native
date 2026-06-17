@@ -88,59 +88,61 @@ class _MetaGlassScreenState extends State<MetaGlassScreen> {
   }
 
   void _setupListeners() {
-    _stateSubscription = MetaWearablesDat.streamSessionStateStream().listen((state) {
-      setState(() => _status = "Session: ${state.name}");
+    _stateSubscription = MetaWearablesDat.instance.streamSessionStateStream().listen((state) {
+      setState(() => _status = "Status: ${state.name.toUpperCase()}");
       if (state == StreamSessionState.streaming) {
-        setState(() => _isStreaming = true);
+        setState(() {
+          _isStreaming = true;
+          _status = "Live Stream Active";
+        });
+      } else if (state == StreamSessionState.waitingForDevice) {
+        setState(() => _status = "Searching for Glasses...");
       } else {
         setState(() => _isStreaming = false);
       }
     });
 
-    _deviceSubscription = MetaWearablesDat.activeDeviceStream().listen((isAvailable) {
+    MetaWearablesDat.instance.streamSessionErrorStream().listen((error) {
+      setState(() => _status = "Stream Error: ${error.code}");
+      print("SDK Error: ${error.message}");
+    });
+
+    _deviceSubscription = MetaWearablesDat.instance.activeDeviceStream().listen((isAvailable) {
       if (isAvailable && !_isStreaming) {
+        setState(() => _status = "Glasses Found! Initializing...");
         _startStream();
       }
     });
   }
 
-  @override
-  void dispose() {
-    _stateSubscription?.cancel();
-    _deviceSubscription?.cancel();
-    super.dispose();
-  }
-
-  Future<void> _connectToGlasses() async {
-    setState(() => _status = "Requesting Permissions...");
-    await [
-      Permission.bluetoothScan, 
-      Permission.bluetoothConnect, 
-      Permission.location, 
-      Permission.camera, 
-      Permission.microphone
-    ].request();
-
-    await MetaWearablesDat.requestAndroidPermissions();
-    await MetaWearablesDat.requestCameraPermission();
-
+  // ... (inside _connectToGlasses)
     try {
-      setState(() => _status = "Opening Meta Registration...");
-      await MetaWearablesDat.startRegistration();
+      setState(() => _status = "Opening Meta AI App...");
+      final device = await MetaWearablesDat.instance.register();
+      setState(() {
+        _connectedDevice = device;
+        _status = "Registered: ${device.name}";
+      });
+      // The listener will trigger _startStream once the device becomes "active"
     } catch (e) {
-      setState(() => _status = "Error: $e");
+      setState(() => _status = "Pairing Error: $e");
     }
   }
 
   Future<void> _startStream() async {
+    if (_connectedDevice == null) return;
     try {
-      // Passing null to deviceUUID uses the currently active/paired device
-      final textureId = await MetaWearablesDat.startStreamSession(null);
+      setState(() => _status = "Requesting POV Access...");
+      final textureId = await MetaWearablesDat.instance.startStreamSession(
+        _connectedDevice!.uuid,
+        fps: 30.0,
+        streamQuality: StreamQuality.high
+      );
       setState(() {
         _textureId = textureId;
       });
     } catch (e) {
-      setState(() => _status = "Stream Error: $e");
+      setState(() => _status = "Session Start Error: $e");
     }
   }
 
